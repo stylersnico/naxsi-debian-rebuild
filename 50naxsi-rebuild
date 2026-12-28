@@ -1,0 +1,7 @@
+// naxsi-rebuild (https://github.com/stylersnico/naxsi-debian-rebuild)
+// Before dpkg runs: when a new nginx is about to be installed, build the
+// naxsi module for it and switch the symlink, so that the nginx postinst
+// (upgrade or restart) loads a matching module.
+DPkg::Pre-Install-Pkgs { "/usr/local/sbin/naxsi-rebuild prebuild"; };
+// After dpkg: make sure nginx runs the module built for the installed nginx.
+DPkg::Post-Invoke { "if [ -x /usr/local/sbin/naxsi-rebuild ]; then /usr/local/sbin/naxsi-rebuild apt || true; fi"; };
