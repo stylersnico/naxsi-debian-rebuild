@@ -1,20 +1,25 @@
 # naxsi rebuild for nginx on Debian
 
 Builds [naxsi](https://github.com/wargio/naxsi) as a dynamic module for the **exact nginx version installed by apt**
-(Debian or nginx.org packages), applies the patches in `patches/`, and moves nginx to it with a binary upgrade.
-APT hooks keep it in step with every nginx upgrade.
+(Debian or nginx.org packages) and moves nginx to it with a binary upgrade. APT hooks keep it in step with every nginx
+upgrade.
+
+**The source is [my patched fork](https://github.com/stylersnico/naxsi/tree/release-1.8-patched), until upstream is
+fixed.** It is naxsi 1.8 plus the fixes listed in
+[PATCHES.md](https://github.com/stylersnico/naxsi/blob/release-1.8-patched/PATCHES.md). When an upstream release has
+them, `naxsi-build.conf` goes back to it.
 
 FreeBSD version: [stylersnico/naxsi-freebsd-rebuild](https://github.com/stylersnico/naxsi-freebsd-rebuild).
 
 ## Why
 
-- Debian ships no naxsi module, and upstream releases lag behind the fixes.
-- Every naxsi version up to 1.8 leaks one client connection per blocked request (`0001`, see [Patches](#patches)).
+- Debian ships no naxsi module.
+- naxsi 1.8, the last release, has bugs that are not fixed upstream (see [Fixes and tests](#fixes-and-tests)).
 
 ## How it works
 
-- Downloads the nginx source of the installed version (checked with `gpgv`) and the naxsi release (pinned SHA-256),
-  applies `patches/*.patch`, builds with `./configure --with-compat` (Debian and nginx.org packages use it).
+- Downloads the nginx source of the installed version (checked with `gpgv`) and the naxsi source (pinned SHA-256),
+  builds with `./configure --with-compat` (Debian and nginx.org packages use it).
 - nginx loads naxsi through a symlink, `/usr/local/lib/nginx-naxsi/ngx_http_naxsi_module.so`.
 - **Before** dpkg installs a new nginx (APT `Pre-Install-Pkgs` hook), the module is built for that version and the
   symlink switched, so the package's own upgrade/restart loads a matching module.
@@ -29,7 +34,6 @@ apt install build-essential libpcre2-dev zlib1g-dev gpgv curl
 install -m 0755 naxsi-rebuild.sh /usr/local/sbin/naxsi-rebuild
 install -d /etc/naxsi-build/patches
 install -m 0644 naxsi-build.conf /etc/naxsi-build/
-install -m 0644 patches/*.patch /etc/naxsi-build/patches/
 install -m 0644 50naxsi-rebuild /etc/apt/apt.conf.d/
 ```
 
@@ -42,21 +46,32 @@ Build, load the module, then move nginx to it:
 naxsi-rebuild
 install -m 0644 50-mod-http-naxsi.conf /etc/nginx/modules-enabled/   # nginx.org packages: add the load_module line on top of nginx.conf
 naxsi-rebuild
-naxsi-rebuild check    # OK: nginx <version> with naxsi <version> + patches (<hash>)
+naxsi-rebuild check    # OK: nginx <version> with naxsi <version>
 ```
 
 `naxsi-rebuild check` is meant for monitoring (run as root). Logs go to syslog, tag `naxsi-rebuild`. Another naxsi
-release: set `NAXSI_VERSION` and `NAXSI_SHA256` in `naxsi-build.conf`, then run `naxsi-rebuild`.
+version: set `NAXSI_VERSION` and `NAXSI_SHA256` in `naxsi-build.conf`, then run `naxsi-rebuild`.
 
-## Patches
+## Fixes and tests
 
-| Patch | Fix |
+| Fix | Upstream status |
 | --- | --- |
-| `0001` | Connection leak: every blocked request kept its client connection open (upstream [PR #257](https://github.com/wargio/naxsi/pull/257)). |
-| `0003` | multipart: parts with headers other than Content-Disposition were blocked by rule 13 ([#178](https://github.com/wargio/naxsi/issues/178)). |
-| `0004` | JSON log: full lines flushed in text format. |
+| Connection leak: blocked requests kept their client connection open when the denied page was not sent in one write | [PR #257](https://github.com/wargio/naxsi/pull/257), open |
+| multipart: parts with headers other than Content-Disposition were blocked by rule 13 | [#178](https://github.com/wargio/naxsi/issues/178), open |
+| JSON log: long lines partly written in text format | not fixed |
+| libinjection: does not compile on FreeBSD (`MSIZE` is a macro) | not fixed (patched in the `www/nginx` port) |
 
-Each patch starts with its description. Changing the patches changes the build name, so `naxsi-rebuild` rebuilds.
+- **Made with AI**: fixes, tests and this script by Claude Opus 5.5 and 5.6 (Anthropic) in Claude Code. No human has
+  reviewed the code of the fixes yet.
+- **Fixes tested** on Debian 13, gcc 14.2, nginx 1.30.9, ASan + UBSan: the 760 upstream tests and 3 new ones pass, 0
+  sanitizer reports; leak and JSON log compared with 1.8. Details and limits:
+  [PATCHES.md](https://github.com/stylersnico/naxsi/blob/release-1.8-patched/PATCHES.md).
+- **Script tested**: first build, `check`, local patch with a `USR2` upgrade and wrong checksum, in an isolated folder
+  with nginx.org's nginx 1.30.9. The APT hooks were tested before the switch to the fork: nginx.org 1.30.8 to 1.30.9
+  through apt with 995 requests during the upgrade, none failed, and Debian's nginx 1.26.3 (install and reinstall).
+
+To add your own patches, put `*.patch` files in `/etc/naxsi-build/patches/`: they are applied on
+top (`-p1`), and changing them triggers a rebuild.
 
 ## License
 

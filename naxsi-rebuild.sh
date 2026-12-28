@@ -1,8 +1,8 @@
 #!/bin/sh
 #
 # naxsi-rebuild - build naxsi as a dynamic module for the installed nginx
-# (Debian or nginx.org packages), with the local patches, and point nginx
-# at it. FreeBSD version: https://github.com/stylersnico/naxsi-freebsd-rebuild
+# (Debian or nginx.org packages) and point nginx at it.
+# FreeBSD version: https://github.com/stylersnico/naxsi-freebsd-rebuild
 #
 # nginx loads naxsi through a symlink (see 50-mod-http-naxsi.conf):
 #   load_module /usr/local/lib/nginx-naxsi/ngx_http_naxsi_module.so;
@@ -39,6 +39,9 @@ UNIT=nginx.service
 LOCK=/run/naxsi-rebuild.lock
 
 . "$ETC/naxsi-build.conf"
+# Source archive of naxsi. Configurations without NAXSI_URL keep building the
+# upstream release.
+: "${NAXSI_URL:=https://github.com/wargio/naxsi/releases/download/$NAXSI_VERSION/naxsi-$NAXSI_VERSION-src-with-deps.tar.gz}"
 
 log() { logger -t naxsi-rebuild -- "$*"; echo "naxsi-rebuild: $*"; }
 err() { logger -p daemon.err -t naxsi-rebuild -- "ERROR: $*"; echo "naxsi-rebuild: ERROR: $*" >&2; }
@@ -46,6 +49,9 @@ err() { logger -p daemon.err -t naxsi-rebuild -- "ERROR: $*"; echo "naxsi-rebuil
 ngx_version() { "$NGINX" -v 2>&1 | sed -n 's|^nginx version: nginx/||p'; }
 
 PHASH=$(cat "$ETC"/patches/*.patch 2>/dev/null | sha256sum | cut -c1-12)
+# Shown by check when patches/ adds local patches to the naxsi source.
+LOCAL=""
+[ -z "$(ls "$ETC"/patches/*.patch 2>/dev/null)" ] || LOCAL=" + local patches ($PHASH)"
 module_for() { echo "$WORK/modules/nginx-$1-naxsi-$NAXSI_VERSION-$PHASH.so"; }
 
 current_target() { readlink "$LINK" 2>/dev/null || true; }
@@ -91,7 +97,7 @@ if [ "${1:-}" = "check" ]; then
 		echo "naxsi-rebuild: NOT OK: nginx master runs $(loaded_module), expected $OUT"
 		exit 1
 	fi
-	echo "naxsi-rebuild: OK: nginx $NGX_VER with naxsi $NAXSI_VERSION + patches ($PHASH)"
+	echo "naxsi-rebuild: OK: nginx $NGX_VER with naxsi $NAXSI_VERSION$LOCAL"
 	exit 0
 fi
 
@@ -108,7 +114,7 @@ build() {
 	v=$1; out=$(module_for "$v")
 	src=$WORK/src/nginx-$v; rm -rf "$src"; mkdir -p "$src"
 	ntar=$WORK/dist/nginx-$v.tar.gz
-	xtar=$WORK/dist/naxsi-$NAXSI_VERSION-src-with-deps.tar.gz
+	xtar=$WORK/dist/naxsi-$NAXSI_VERSION.tar.gz
 
 	# nginx source: verified with the nginx.org signing keys (keyring pinned
 	# in $ETC). The cached copy is verified again on every run.
@@ -121,12 +127,11 @@ build() {
 	fi
 
 	# naxsi source: SHA-256 pinned in naxsi-build.conf.
-	[ -f "$xtar" ] || curl -fsSL -o "$xtar.part" \
-		"https://github.com/wargio/naxsi/releases/download/$NAXSI_VERSION/naxsi-$NAXSI_VERSION-src-with-deps.tar.gz"
+	[ -f "$xtar" ] || curl -fsSL -o "$xtar.part" "$NAXSI_URL"
 	[ -f "$xtar.part" ] && mv "$xtar.part" "$xtar"
 	if [ "$(sha256sum "$xtar" | cut -d' ' -f1)" != "$NAXSI_SHA256" ]; then
 		rm -f "$xtar"
-		err "SHA-256 mismatch for naxsi-$NAXSI_VERSION-src-with-deps.tar.gz"; return 1
+		err "SHA-256 mismatch for $NAXSI_URL"; return 1
 	fi
 
 	tar -xzf "$ntar" -C "$src"
@@ -150,7 +155,7 @@ build() {
 	install -m 0644 "$src/nginx-$v/objs/ngx_http_naxsi_module.so" "$out.tmp"
 	mv "$out.tmp" "$out"
 	rm -rf "$WORK/src"
-	log "built naxsi $NAXSI_VERSION for nginx $v ($PHASH)"
+	log "built naxsi $NAXSI_VERSION$LOCAL for nginx $v"
 }
 
 switch_to() {
